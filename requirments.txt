@@ -3,3 +3,4 @@ transformers
 numpy
 pandas
 boto3
+openai

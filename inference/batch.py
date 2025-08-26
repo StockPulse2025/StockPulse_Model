@@ -1,7 +1,7 @@
 import argparse, json, sys, csv, io
 from pathlib import Path
 import boto3
-from .model_runner import predict_prices
+from .model_runner import predict_prices, generate_decriptions
 from .config import Config
 
 """
@@ -36,13 +36,14 @@ def _parse_s3_uri(uri: str):
 def _csv_delimiter_for_suffix(s: str) -> str:
     return "\t" if s == ".tsv" else ","
 
-def read_inputs(input_path: str, text_col: str = "content"):
+def read_inputs(input_path: str, content_col: str = "content", stock_name_col: str = "title"):
     """
     입력 파일을 읽어 텍스트와 메타데이터 추출
     Args:
         input_path (str): 입력 파일 경로 (csv, tsv, txt),
                         로컬 경로 또는 S3 경로 (s3://bucket/key.csv)
-        text_col (str): 뉴스 본문 칼럼 이름 ("content")
+        content_col (str): 뉴스 본문 칼럼 이름 ("content")
+        stock_name_col (str): 종목명 칼럼 이름 ("title")
     """
     # S3 파일 처리
     if _is_s3_path(input_path):
@@ -53,15 +54,18 @@ def read_inputs(input_path: str, text_col: str = "content"):
             raise ValueError("S3 입력은 .csv만 지원합니다.")
         s3 = boto3.client("s3")
         obj = s3.get_object(Bucket=bucket, Key=key)
-        content = obj["Body"].read().decode("utf-8")
-        reader = csv.DictReader(io.StringIO(content))
-        texts, metas = [], []
+        obj_content = obj["Body"].read().decode("utf-8")
+        reader = csv.DictReader(io.StringIO(obj_content))
+        contents, stock_names, metas = [], [], []
         for row in reader:
-            if text_col not in row:
-                raise KeyError(f"CSV에 '{text_col}' 컬럼이 없습니다.")
-            texts.append(row[text_col])
+            if content_col not in row:
+                raise KeyError(f"CSV에 '{content_col}' 컬럼이 없습니다.")
+            if stock_name_col not in row:
+                raise KeyError(f"CSV에 '{stock_name_col}' 컬럼이 없습니다.")
+            contents.append(row[content_col])
+            stock_names.append(row[stock_name_col])
             metas.append(dict(row))
-        return texts, metas
+        return contents, stock_names, metas
 
     # 로컬 파일 처리
     p = Path(input_path)
@@ -72,21 +76,25 @@ def read_inputs(input_path: str, text_col: str = "content"):
         delim = _csv_delimiter_for_suffix(suffix)
         with p.open("r", encoding="utf-8", newline="") as f:
             reader = csv.DictReader(f, delimiter=delim)
-            texts, metas = [], []
+            contents, stock_names, metas = [], [], []
             for row in reader:
-                if text_col not in row:
-                    raise KeyError(f"CSV/TSV에 '{text_col}' 컬럼이 없습니다.")
-                texts.append(row[text_col])
+                if content_col not in row:
+                    raise KeyError(f"CSV에 '{content_col}' 컬럼이 없습니다.")
+                if stock_name_col not in row:
+                    raise KeyError(f"CSV에 '{stock_name_col}' 컬럼이 없습니다.")
+                contents.append(row[content_col])
+                stock_names.append(row[stock_name_col])
                 metas.append(dict(row))
-        return texts, metas
+        return contents, stock_names, metas
     else:
         # txt: 한 줄 한 샘플
         lines = p.read_text(encoding="utf-8").splitlines()
-        texts = lines
-        metas = [{text_col: ln} for ln in lines]
-        return texts, metas
+        contents = lines
+        metas = [{content_col: ln} for ln in lines]
+        stock_names = [""] * len(lines)
+        return contents, stock_names, metas
 
-def write_outputs(output_path: str, metas, preds):
+def write_outputs(output_path: str, metas, preds, descriptions):
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     suffix = out.suffix.lower()
@@ -97,17 +105,27 @@ def write_outputs(output_path: str, metas, preds):
             fieldnames = sorted({k for m in metas for k in m.keys()})
             if "prediction" not in fieldnames:
                 fieldnames.append("prediction")
-            writer = csv.DictWriter(f, fieldnames=fieldnames, delimiter=delim)
+            if "description" not in fieldnames:
+                fieldnames.append("description")
+            writer = csv.DictWriter(
+                f,
+                fieldnames=fieldnames,
+                delimiter=delim,
+                quotechar='"',
+                quoting=csv.QUOTE_MINIMAL,   # 콤마/개행 있으면 자동으로 감싸줌
+            )
             writer.writeheader()
-            for m, y in zip(metas, preds):
+            for m, y, d in zip(metas, preds, descriptions):
                 row = dict(m)
                 row["prediction"] = y
+                row['description'] = d
                 writer.writerow(row)
     else:
         with out.open("w", encoding="utf-8") as f:
-            for m, y in zip(metas, preds):
+            for m, y, d in zip(metas, preds, descriptions):
                 obj = dict(m)
                 obj["prediction"] = y
+                obj["description"] = d
                 f.write(json.dumps(obj, ensure_ascii=False) + "\n")
 
 def main():
@@ -115,21 +133,24 @@ def main():
     ap.add_argument("--input", required=True, help="입력 파일 경로 (txt/json/jsonl)")
     ap.add_argument("--output", required=True, help="출력 파일 경로 (jsonl)")
     ap.add_argument("--pooling", default=None, help="cls/mean 등 (옵션)")
-    ap.add_argument("--text-col", default="content", help="CSV/JSON 에서 본문 텍스트 컬럼명 (기본: content)")
+    ap.add_argument("--content_col", default="content", help="CSV/JSON 에서 본문 텍스트 컬럼명 (기본: content)")
+    ap.add_argument("--stock_name_col", default="stock_name", help="CSV/JSON 에서 본문 텍스트 컬럼명 (기본: stock_name)")
     args = ap.parse_args()
 
     cfg = Config()  # 모델 환경변수 세팅
-    texts, metas = read_inputs(args.input, text_col=args.text_col)
+    contents, stock_names, metas = read_inputs(args.input, content_col=args.content_col, stock_name_col=args.stock_name_col)
 
     # 한번에 예측할 개수 많으면 배치로 나눠서 예측
     B = cfg.batch_size
     preds = []
-    for i in range(0, len(texts), B):
-        batch = texts[i:i+B]
+    descriptions = []
+    for i in range(0, len(contents), B):
+        batch = contents[i:i+B]
         preds.extend(predict_prices(batch, pooling_method=args.pooling))
+        descriptions.extend(generate_decriptions(batch, stock_names, preds[-len(batch):]))
 
-    write_outputs(args.output, metas, preds)
-    print(f"[OK] wrote {len(preds)} predictions to {args.output}")
+    write_outputs(args.output, metas, preds, descriptions)
+    print(f"[OK] wrote {len(preds)} predictions and descriptions to {args.output}")
 
 if __name__ == "__main__":
     try:

@@ -3,3 +3,5 @@
 *.csv
 output.txt
 label_scaler.joblib
+**/__pycache__/
+api_keys.py
