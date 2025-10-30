@@ -4,5 +4,6 @@
 output.txt
 label_scaler.joblib
 **/__pycache__/
-api_keys.py__pycache__/
+api_keys.py
+__pycache__/
 *.pyc

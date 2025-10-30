@@ -1,6 +1,12 @@
 import re
 import joblib
 import numpy as np
+from konlpy.tag import Kkma
+
+kkma = Kkma()
+stopwords_path = 'inference/stopwords-ko.txt'
+with open(stopwords_path, 'r', encoding='utf-8') as f:
+        korean_stopwords = [line.strip() for line in f]
 
 def clean_content(content):
     """
@@ -16,6 +22,18 @@ def clean_content(content):
     content = re.sub(r'[^\w\s]', '', content) # 문자만 남기기
     return content
 
+def korean_tokenize(string_list):
+    tokens = list(map(lambda x : kkma.morphs(x), string_list))
+    return tokens
+    
+def remove_stopwords(tokens_list, stopwords = korean_stopwords):
+    filtered_texts = []
+
+    for tokens in tokens_list:
+        filtered_tokens = [token for token in tokens if token not in stopwords]
+        filtered_texts.append(' '.join(filtered_tokens))
+    return filtered_texts
+
 def inverse_scale(outputs, scaler_path):
     """
     스케일링 된 예측 결과 원래 값으로 변환
@@ -30,22 +48,3 @@ def inverse_scale(outputs, scaler_path):
     outputs_unscaled = scaler.inverse_transform(outputs)
     outputs_org = np.sign(outputs_unscaled) * np.expm1(np.abs(outputs_unscaled))
     return outputs_org
-    
-
-
-
-"""
-stopword 제거 구현 예정
-"""
-# stopwords_file_path = 'stopwords 경로'
-# with open(stopwords_file_path, 'r', encoding='utf-8') as f:
-#     korean_stopwords = [line.strip() for line in f]
-
-# korean_stopwords.extend(['기자', 'ㄴ', '다', '되' , '돼', '었', '있', '고', '기', '는'])
-
-# def remove_stopwords(tokens, stopwords):
-#     filtered_tokens = [token for token in tokens if token not in stopwords]
-#     return ' '.join(filtered_tokens)
-
-# df['title'] = df['title'].apply(lambda x: remove_stopwords(x, korean_stopwords))
-# df['content'] = df['content'].apply(lambda x: remove_stopwords(x, korean_stopwords))

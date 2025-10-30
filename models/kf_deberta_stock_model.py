@@ -12,7 +12,7 @@ class kf_deberta_stock(nn.Module):
         if freeze_kf_deberta:
             for param in self.kf_deberta.parameters():
                 param.requires_grad = False
-
+                
         self.regressor = nn.Sequential(
             nn.Dropout(drop_rate),
             nn.Linear(768, 512),

@@ -26,7 +26,7 @@ model = models.load_model(
 tokenizer = AutoTokenizer.from_pretrained(_cfg.backbone)
 
 # OpenAI API 키 설정
-os.environ['OPEN_AI_API_KEY'] = api_keys.openai_api_key
+os.environ['OPENAI_API_KEY'] = api_keys.openai_api_key
 client = OpenAI()
 
 SECTOR_LIST = [
@@ -89,9 +89,13 @@ def predict_prices(contents, pooling_method='cls'):
     """
     pooling = pooling_method or _cfg.pooling
     cleaned_text = [data_processing.clean_content(t) for t in contents]
+
+    cleaned_text = data_processing.korean_tokenize(cleaned_text)
+    cleaned_text = data_processing.remove_stopwords(cleaned_text)
     input = tokenizer(
         cleaned_text, return_tensors='pt', padding=True, truncation=True
     )
+    
     input_ids = input['input_ids'].to(_device)
     attn_mask = input['attention_mask'].to(_device)
     outputs = model(input_ids, attn_mask, pooling).detach().cpu().numpy()

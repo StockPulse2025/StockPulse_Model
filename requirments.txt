@@ -4,3 +4,5 @@ numpy
 pandas
 boto3
 openai
+konlpy
+ast
